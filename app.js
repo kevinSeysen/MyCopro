@@ -287,16 +287,26 @@ function openEntityModal(entityType, id, presets) {
       <button type="submit" class="btn btn-primary">Enregistrer</button>
     </div>`;
   document.getElementById('modalCancel').addEventListener('click', closeModal);
+  showModal();
+}
+
+function showModal() {
   modalOverlay.classList.add('open');
+  document.body.classList.add('modal-open');
+  modalOverlay.querySelector('.modal').scrollTop = 0;
 }
 
 function closeModal() {
   modalOverlay.classList.remove('open');
+  document.body.classList.remove('modal-open');
   modalContext = null;
   modalForm.innerHTML = '';
 }
 
 document.getElementById('modalClose').addEventListener('click', closeModal);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && modalContext) closeModal();
+});
 modalOverlay.addEventListener('click', (e) => {
   if (e.target === modalOverlay) closeModal();
 });
@@ -313,14 +323,14 @@ function openBudgetCopyModal(sourceYear) {
       <label for="f_inflation">Ajustement à appliquer sur le prévisionnel (%)</label>
       <input class="input" type="number" step="0.1" id="f_inflation" name="inflation" value="0" />
     </div>
-    <p class="page-subtitle" style="margin:0">Chaque poste de ${sourceYear} est repris avec son prévisionnel majoré de ce taux (0 = identique) ; le réalisé repart à zéro.</p>
+    <p class="page-subtitle">Chaque poste de ${sourceYear} est repris avec son prévisionnel majoré de ce taux (0 = identique) ; le réalisé repart à zéro.</p>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" id="modalCancel">Annuler</button>
       <button type="submit" class="btn btn-primary">Créer le budget</button>
     </div>
   `;
   document.getElementById('modalCancel').addEventListener('click', closeModal);
-  modalOverlay.classList.add('open');
+  showModal();
 }
 
 function openAutoCalcModal(year) {
@@ -352,7 +362,7 @@ function openAutoCalcModal(year) {
         <option value="Non">Non</option>
       </select>
     </div>
-    <p class="page-subtitle" style="margin:0">${
+    <p class="page-subtitle">${
       realiseComplet
         ? `Le réalisé ${basisYear} est renseigné pour tous les postes : tu peux baser le calcul sur le réalisé (dépenses effectives) plutôt que sur le prévisionnel voté.`
         : `Le réalisé ${basisYear} n'est pas renseigné pour tous les postes budgétaires : seule la base « Prévisionnel » est disponible pour l'instant.`
@@ -363,7 +373,7 @@ function openAutoCalcModal(year) {
     </div>
   `;
   document.getElementById('modalCancel').addEventListener('click', closeModal);
-  modalOverlay.classList.add('open');
+  showModal();
 }
 
 modalForm.addEventListener('submit', (e) => {
@@ -600,14 +610,42 @@ function deleteLot(id) {
 
 /* ---------- Navigation ---------- */
 
-document.getElementById('nav').addEventListener('click', (e) => {
-  const btn = e.target.closest('.nav-item');
-  if (!btn) return;
-  document.querySelectorAll('.nav-item').forEach((b) => b.classList.remove('active'));
-  btn.classList.add('active');
-  document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
-  document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+function openTab(tab) {
+  document.querySelectorAll('[data-tab]').forEach((b) => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle('active', active);
+    if (active) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
+  window.scrollTo(0, 0);
+}
+
+document.querySelectorAll('[data-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => openTab(btn.dataset.tab));
 });
+
+/* ---------- Tableaux ---------- */
+
+// Sur téléphone, chaque ligne devient une fiche : chaque cellule porte alors le nom de sa colonne.
+function tableHTML(headers, rows) {
+  const labelled = rows.map((row) => {
+    let i = 0;
+    return row.replace(/<td/g, () => `<td data-label="${esc(headers[i++] || '')}"`);
+  });
+  return `<table class="data-table"><thead><tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${labelled.join('')}</tbody></table>`;
+}
+
+function rowActionsHTML(type, id) {
+  return `<td class="cell-actions"><div class="row-actions">
+    <button class="btn btn-ghost btn-sm" data-action="edit" data-type="${type}" data-id="${esc(id)}">Modifier</button>
+    <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="${type}" data-id="${esc(id)}">Supprimer</button>
+  </div></td>`;
+}
+
+function sub(text) {
+  return text ? `<span class="sub">${esc(text)}</span>` : '';
+}
 
 /* ---------- Dashboard ---------- */
 
@@ -620,7 +658,7 @@ function totalTantiemesCount() {
 function dashboardLotSelectHTML() {
   const selected = state.dashboardLotId || (state.lots[0] && state.lots[0].id) || '';
   const opts = state.lots.map((l) => `<option value="${esc(l.id)}" ${l.id === selected ? 'selected' : ''}>${esc(l.nom)}</option>`).join('');
-  return `<select class="year-select" id="dashboardLotSelect">${opts}</select>`;
+  return `<select class="year-select" id="dashboardLotSelect" aria-label="Appartement">${opts}</select>`;
 }
 
 function renderDashboard() {
@@ -631,13 +669,13 @@ function renderDashboard() {
   el.innerHTML = `
     <div class="page-header">
       <div>
-        <h1 class="page-title">Dashboard</h1>
+        <h1 class="page-title">Accueil</h1>
         <p class="page-subtitle">${esc(state.immeuble.nom || 'Ma copropriété')} — exercice ${year}</p>
       </div>
       <div class="header-actions">
         <div class="view-toggle">
-          <button type="button" class="toggle-btn ${mode === 'global' ? 'active' : ''}" id="modeGlobalBtn">Vue copropriété</button>
-          <button type="button" class="toggle-btn ${mode === 'lot' ? 'active' : ''}" id="modeLotBtn">Vue par appartement</button>
+          <button type="button" class="toggle-btn ${mode === 'global' ? 'active' : ''}" id="modeGlobalBtn">Copropriété</button>
+          <button type="button" class="toggle-btn ${mode === 'lot' ? 'active' : ''}" id="modeLotBtn">Par appartement</button>
         </div>
         ${mode === 'lot' && state.lots.length ? dashboardLotSelectHTML() : ''}
         ${yearSelectHTML()}
@@ -688,9 +726,10 @@ function renderDashboardGlobal(container, year) {
 
   container.innerHTML = `
     <div class="kpi-grid">
-      <div class="kpi-card">
+      <div class="kpi-card kpi-hero">
         <div class="kpi-label">Reste à payer (${year})</div>
-        <div class="kpi-value ${resteAPayer > 0 ? 'neg' : ''}">${euro(resteAPayer)}</div>
+        <div class="kpi-value">${euro(resteAPayer)}</div>
+        <div class="progress-track"><div class="progress-fill" style="width:${totalDu > 0 ? Math.min(100, (totalPaye / totalDu) * 100) : 0}%"></div></div>
         <div class="kpi-sub">${euro(totalPaye)} payé sur ${euro(totalDu)} dû</div>
       </div>
       <div class="kpi-card">
@@ -710,7 +749,7 @@ function renderDashboardGlobal(container, year) {
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Lots suivis</div>
-        <div class="kpi-value" style="font-size:16px">${state.lots.length}</div>
+        <div class="kpi-value">${state.lots.length}</div>
         <div class="kpi-sub">${state.immeuble.nbLots ? 'sur ' + esc(state.immeuble.nbLots) + ' lot(s) dans l’immeuble' : 'Nombre total de lots non renseigné'}</div>
       </div>
     </div>
@@ -744,17 +783,15 @@ function renderLotsSummaryTable(year) {
       const reste = du - paye;
       const enRetard = appelsLot.some((a) => appelStatut(a) === 'en retard');
       const statut = enRetard ? 'en retard' : reste <= 0 && du > 0 ? 'payé' : 'à venir';
-      return `<tr>
-        <td>${esc(l.nom)}</td>
-        <td>${esc(l.proprietaire || '—')}</td>
+      return `<tr class="has-status">
+        <td class="cell-main">${esc(l.nom)}${sub(l.proprietaire)}</td>
         <td>${euro(du)}</td>
         <td>${euro(paye)}</td>
         <td class="${reste > 0 ? 'neg' : ''}">${euro(reste)}</td>
-        <td>${statutBadge(statut)}</td>
+        <td class="cell-status">${statutBadge(statut)}</td>
       </tr>`;
-    })
-    .join('');
-  return `<table class="data-table"><thead><tr><th>Lot</th><th>Propriétaire</th><th>Dû</th><th>Payé</th><th>Reste</th><th>Statut</th></tr></thead><tbody>${rows}</tbody></table>`;
+    });
+  return tableHTML(['Lot', 'Dû', 'Payé', 'Reste', 'Statut'], rows);
 }
 
 function renderDashboardLot(container, year, lotId) {
@@ -783,9 +820,10 @@ function renderDashboardLot(container, year, lotId) {
 
   container.innerHTML = `
     <div class="kpi-grid">
-      <div class="kpi-card">
+      <div class="kpi-card kpi-hero">
         <div class="kpi-label">Reste à payer</div>
-        <div class="kpi-value ${resteAPayer > 0 ? 'neg' : ''}">${euro(resteAPayer)}</div>
+        <div class="kpi-value">${euro(resteAPayer)}</div>
+        <div class="progress-track"><div class="progress-fill" style="width:${totalDu > 0 ? Math.min(100, (totalPaye / totalDu) * 100) : 0}%"></div></div>
         <div class="kpi-sub">${euro(totalPaye)} payé sur ${euro(totalDu)} dû</div>
       </div>
       <div class="kpi-card">
@@ -795,7 +833,7 @@ function renderDashboardLot(container, year, lotId) {
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Quote-part</div>
-        <div class="kpi-value" style="font-size:16px">${quotePart !== null ? quotePart.toFixed(2) + ' %' : 'non renseignée'}</div>
+        <div class="kpi-value">${quotePart !== null ? quotePart.toFixed(2).replace('.', ',') + ' %' : 'non renseignée'}</div>
         <div class="kpi-sub">${lot.tantiemes ? esc(lot.tantiemes) + ' tantièmes' : 'Tantièmes non renseignés'}${totalTantiemesAll ? ' / ' + totalTantiemesAll : ''}</div>
       </div>
       <div class="kpi-card">
@@ -813,12 +851,12 @@ function renderDashboardLot(container, year, lotId) {
     <div class="card">
       <div class="card-title">
         ${esc(lot.nom)} — appels de fonds ${year}
-        <div class="row-actions">
-          <button class="btn btn-ghost btn-sm" id="printLotBtn">🖨 Générer le PDF</button>
-          <button class="btn btn-primary btn-sm" id="addAppelForLotBtn">+ Ajouter un appel pour ce lot</button>
-        </div>
       </div>
       ${renderLotAppelsTable(appels)}
+      <div class="lot-tools">
+        <button class="btn btn-ghost btn-sm" id="printLotBtn">Relevé PDF</button>
+        <button class="btn btn-primary btn-sm" id="addAppelForLotBtn">Ajouter un appel</button>
+      </div>
     </div>
   `;
 
@@ -827,67 +865,67 @@ function renderDashboardLot(container, year, lotId) {
 }
 
 function renderLotAppelsTable(appels) {
-  if (appels.length === 0) return `<div class="empty-state">Aucun appel de fonds pour ce lot sur cet exercice.</div>`;
+  if (appels.length === 0) return `<div class="empty-state">Aucun appel de fonds sur cet exercice.</div>`;
   const rows = appels
     .slice()
-    .sort((a, b) => (a.periode || '').localeCompare(b.periode || ''))
+    .sort(comparePeriodes)
     .map(
-      (a) => `<tr>
-        <td>${esc(a.periode || '—')}</td>
-        <td>${esc(a.libelle || '—')}</td>
+      (a) => `<tr class="has-status">
+        <td class="cell-main">${esc(a.periode || '—')}${sub(a.libelle)}</td>
         <td>${euro(a.montantDu)}</td>
         <td>${euro(a.montantPaye)}</td>
         <td>${fmtDate(a.dateEcheance)}</td>
-        <td>${statutBadge(appelStatut(a))}</td>
-        <td>
-          <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="appel" data-id="${esc(a.id)}">Modifier</button>
-            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="appel" data-id="${esc(a.id)}">Suppr.</button>
-          </div>
-        </td>
+        <td class="cell-status">${statutBadge(appelStatut(a))}</td>
+        ${rowActionsHTML('appel', a.id)}
       </tr>`
-    )
-    .join('');
-  return `<table class="data-table"><thead><tr><th>Période</th><th>Libellé</th><th>Montant dû</th><th>Montant payé</th><th>Échéance</th><th>Statut</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    );
+  return tableHTML(['Période', 'Montant dû', 'Montant payé', 'Échéance', 'Statut', ''], rows);
+}
+
+// « Appel 2 » avant « Appel 10 »
+function comparePeriodes(a, b) {
+  return (a.periode || '').localeCompare(b.periode || '', 'fr', { numeric: true });
 }
 
 function renderMiniAppelsList(appels) {
   const unpaid = appels.filter((a) => appelStatut(a) !== 'payé');
-  if (unpaid.length === 0) return `<div class="empty-state">Rien à signaler — tous les appels de fonds de l'année sont soldés.</div>`;
+  if (unpaid.length === 0) return `<div class="empty-state">Rien à signaler : aucun appel de fonds en attente cette année.</div>`;
+  const visibles = 6;
   const rows = unpaid
-    .sort((a, b) => (a.dateEcheance || '').localeCompare(b.dateEcheance || ''))
+    // Les appels sans échéance passent après les autres.
+    .sort((a, b) => (a.dateEcheance || '9999').localeCompare(b.dateEcheance || '9999'))
     .map(
-      (a) => `<tr>
-        <td>${esc(a.periode || '—')} — ${esc(a.libelle || 'Appel de fonds')}</td>
-        <td>${esc(lotName(a.lotId))}</td>
+      (a, i) => `<tr class="has-status" ${i >= visibles ? 'hidden' : ''}>
+        <td class="cell-main">${esc(lotName(a.lotId))}${sub(`${a.periode || '—'} — ${a.libelle || 'Appel de fonds'}`)}</td>
         <td>${fmtDate(a.dateEcheance)}</td>
-        <td>${euro((Number(a.montantDu) || 0) - (Number(a.montantPaye) || 0))} restant</td>
-        <td>${statutBadge(appelStatut(a))}</td>
+        <td>${euro((Number(a.montantDu) || 0) - (Number(a.montantPaye) || 0))}</td>
+        <td class="cell-status">${statutBadge(appelStatut(a))}</td>
       </tr>`
-    )
-    .join('');
-  return `<table class="data-table"><thead><tr><th>Appel</th><th>Lot</th><th>Échéance</th><th>Reste dû</th><th>Statut</th></tr></thead><tbody>${rows}</tbody></table>`;
+    );
+  const reste = rows.length - visibles;
+  return (
+    tableHTML(['Lot et appel', 'Échéance', 'Reste dû', 'Statut'], rows) +
+    (reste > 0 ? `<button type="button" class="btn btn-ghost more-btn" data-action="show-more">Afficher ${reste > 1 ? `les ${reste} autres` : 'le dernier'}</button>` : '')
+  );
 }
 
 function renderMiniTravauxList(travaux) {
-  if (travaux.length === 0) return `<div class="empty-state">Aucun travaux voté ou en cours actuellement.</div>`;
-  const rows = travaux
-    .map(
-      (t) => `<tr>
-        <td>${esc(t.titre)}</td>
-        <td>${statutBadge(t.statut)}</td>
+  if (travaux.length === 0) return `<div class="empty-state">Aucuns travaux votés ou en cours actuellement.</div>`;
+  const rows = travaux.map(
+    (t) => `<tr class="has-status">
+        <td class="cell-main">${esc(t.titre)}</td>
         <td>${euro(t.coutVote)}</td>
         <td>${esc(t.prestataire || '—')}</td>
+        <td class="cell-status">${statutBadge(t.statut)}</td>
       </tr>`
-    )
-    .join('');
-  return `<table class="data-table"><thead><tr><th>Travaux</th><th>Statut</th><th>Coût voté</th><th>Prestataire</th></tr></thead><tbody>${rows}</tbody></table>`;
+  );
+  return tableHTML(['Travaux', 'Coût voté', 'Prestataire', 'Statut'], rows);
 }
 
 function yearSelectHTML() {
   const years = distinctYears();
   const opts = years.map((y) => `<option value="${y}" ${y === currentYear() ? 'selected' : ''}>${y}</option>`).join('');
-  return `<select class="year-select" id="yearSelect">${opts}</select>`;
+  return `<select class="year-select" id="yearSelect" aria-label="Exercice">${opts}</select>`;
 }
 
 /* ---------- Charges & appels de fonds ---------- */
@@ -898,26 +936,39 @@ function lotFilterHTML() {
     state.lots
       .map((l) => `<option value="${esc(l.id)}" ${l.id === state.selectedLotFilter ? 'selected' : ''}>${esc(l.nom)}</option>`)
       .join('');
-  return `<select class="year-select" id="lotFilterSelect">${opts}</select>`;
+  return `<select class="year-select" id="lotFilterSelect" aria-label="Filtrer par lot">${opts}</select>`;
 }
 
-function chargesLotCardHTML(title, subtitle, appelsGroupe, lotIdPreset, year, canAdd = true) {
+// Lots dépliés ou repliés à la main pendant la visite. Par défaut : dépliés sur grand écran
+// ou quand un seul lot est affiché, repliés sur téléphone pour garder une liste courte.
+const lotsDeplies = new Map();
+
+function lotDeplie(key, seul) {
+  if (lotsDeplies.has(key)) return lotsDeplies.get(key);
+  return seul || window.matchMedia('(min-width: 900px)').matches;
+}
+
+function chargesLotCardHTML(title, subtitle, appelsGroupe, lotIdPreset, canAdd = true, seul = false) {
   const totalDu = appelsGroupe.reduce((s, a) => s + (Number(a.montantDu) || 0), 0);
   const totalPaye = appelsGroupe.reduce((s, a) => s + (Number(a.montantPaye) || 0), 0);
   const reste = totalDu - totalPaye;
   const enRetard = appelsGroupe.some((a) => appelStatut(a) === 'en retard');
+  const key = lotIdPreset || title;
   return `
-    <div class="card">
-      <div class="card-title">
-        <div>${esc(title)}${enRetard ? ` ${statutBadge('en retard')}` : ''}</div>
-        <div class="row-actions">
-          ${lotIdPreset ? `<button class="btn btn-ghost btn-sm" data-action="print-lot" data-lot-id="${esc(lotIdPreset)}">🖨 PDF</button>` : ''}
-          ${canAdd ? `<button class="btn btn-ghost btn-sm" data-action="add-appel-for-lot" data-lot-id="${esc(lotIdPreset)}">+ Ajouter</button>` : ''}
+    <details class="card lot-card" data-key="${esc(key)}" ${lotDeplie(key, seul) ? 'open' : ''}>
+      <summary>
+        <div class="lot-id"><div class="lot-name">${esc(title)}</div>${sub(subtitle)}</div>
+        <div class="lot-rest ${reste > 0 ? 'neg' : ''}">${euro(reste)}<span class="sub">${enRetard ? statutBadge('en retard') : 'reste à payer'}</span></div>
+      </summary>
+      <div class="lot-body">
+        <p class="page-subtitle">Dû ${euro(totalDu)}, payé ${euro(totalPaye)}</p>
+        ${renderLotAppelsTable(appelsGroupe)}
+        <div class="lot-tools">
+          ${lotIdPreset ? `<button class="btn btn-ghost btn-sm" data-action="print-lot" data-lot-id="${esc(lotIdPreset)}">Relevé PDF</button>` : ''}
+          ${canAdd ? `<button class="btn btn-ghost btn-sm" data-action="add-appel-for-lot" data-lot-id="${esc(lotIdPreset)}">Ajouter un appel</button>` : ''}
         </div>
       </div>
-      <p class="page-subtitle" style="margin:-6px 0 12px">${esc(subtitle)} — dû ${euro(totalDu)}, payé ${euro(totalPaye)}, reste ${euro(reste)}</p>
-      ${renderLotAppelsTable(appelsGroupe)}
-    </div>
+    </details>
   `;
 }
 
@@ -939,10 +990,10 @@ function renderCharges() {
     lotsAffiches
       .map((lot) => {
         const appelsLot = appelsFiltres.filter((a) => a.lotId === lot.id);
-        return chargesLotCardHTML(lot.nom, lot.proprietaire || 'Propriétaire non renseigné', appelsLot, lot.id, year);
+        return chargesLotCardHTML(lot.nom, lot.proprietaire || 'Propriétaire non renseigné', appelsLot, lot.id, true, lotsAffiches.length === 1);
       })
-      .join('') + (chargeGenerale.length > 0 ? chargesLotCardHTML('Charges générales', 'Non affectées à un lot précis', chargeGenerale, '', year) : '') +
-    (orphelins.length > 0 ? chargesLotCardHTML('Lots supprimés', 'Appels rattachés à un lot qui n’existe plus', orphelins, '', year, false) : '');
+      .join('') + (chargeGenerale.length > 0 ? chargesLotCardHTML('Charges générales', 'Non affectées à un lot précis', chargeGenerale, '') : '') +
+    (orphelins.length > 0 ? chargesLotCardHTML('Lots supprimés', 'Appels rattachés à un lot qui n’existe plus', orphelins, '', false) : '');
 
   el.innerHTML = `
     <div class="page-header">
@@ -953,9 +1004,8 @@ function renderCharges() {
       <div class="header-actions">
         ${yearSelectHTML()}
         ${lotFilterHTML()}
-        <button class="btn btn-ghost" id="autoCalcBtn">⚙ Calcul automatique</button>
-        <button class="btn btn-danger-ghost" id="deleteAllAppelsBtn" ${appelsAnnee.length === 0 ? 'disabled' : ''}>🗑 Tout supprimer (${year})</button>
-        <button class="btn btn-primary" id="addAppelBtn">+ Ajouter un appel de fonds</button>
+        <button class="btn btn-ghost" id="autoCalcBtn">Calcul automatique</button>
+        <button class="btn btn-primary" id="addAppelBtn">Ajouter un appel de fonds</button>
       </div>
     </div>
     ${
@@ -963,6 +1013,9 @@ function renderCharges() {
         ? `<div class="card"><div class="empty-state">Aucun lot enregistré et aucune charge générale pour ${year}. Ajoute des lots dans Paramètres, un appel manuellement, ou utilise le calcul automatique pour les générer à partir du budget ${year - 1} et des tantièmes.</div></div>`
         : cards
     }
+    <div class="danger-zone">
+      <button class="btn btn-danger-ghost" id="deleteAllAppelsBtn" ${appelsAnnee.length === 0 ? 'disabled' : ''}>Supprimer tous les appels de ${year}</button>
+    </div>
   `;
 
   document.getElementById('addAppelBtn').addEventListener('click', () => openEntityModal('appel'));
@@ -976,6 +1029,11 @@ function renderCharges() {
   });
   el.querySelectorAll('[data-action="add-appel-for-lot"]').forEach((btn) => {
     btn.addEventListener('click', () => openEntityModal('appel', null, { exercice: year, lotId: btn.dataset.lotId }));
+  });
+  el.querySelectorAll('.lot-card summary').forEach((summary) => {
+    const card = summary.parentElement;
+    // Au moment du clic, la carte n'a pas encore changé d'état.
+    summary.addEventListener('click', () => lotsDeplies.set(card.dataset.key, !card.open));
   });
   el.querySelectorAll('[data-action="print-lot"]').forEach((btn) => {
     btn.addEventListener('click', () => printLotReport(btn.dataset.lotId, year));
@@ -993,31 +1051,16 @@ function budgetTableHTML(postes, emptyLabel, locked) {
       const pct = prev > 0 ? Math.min(150, (real / prev) * 100) : real > 0 ? 100 : 0;
       const over = real > prev;
       const ecart = prev - real;
-      return `<tr>
-        <td>${esc(b.poste)}</td>
+      return `<tr${locked ? ' class="has-status"' : ''}>
+        <td class="cell-main">${esc(b.poste)}</td>
         <td>${euro(prev)}</td>
         <td>${euro(real)}</td>
         <td class="${ecart < 0 ? 'neg' : ''}">${euro(ecart)}</td>
-        <td style="min-width:120px">
-          <div class="progress-track"><div class="progress-fill ${over ? 'over' : ''}" style="width:${pct}%"></div></div>
-        </td>
-        <td>
-          ${
-            locked
-              ? '<span class="badge badge-blue">Verrouillé</span>'
-              : `<div class="row-actions">
-                  <button class="btn btn-ghost btn-sm" data-action="edit" data-type="budget" data-id="${esc(b.id)}">Modifier</button>
-                  <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="budget" data-id="${esc(b.id)}">Suppr.</button>
-                </div>`
-          }
-        </td>
+        <td class="cell-wide cell-bar"><div class="progress-track"><div class="progress-fill ${over ? 'over' : ''}" style="width:${pct}%"></div></div></td>
+        ${locked ? '<td class="cell-status"><span class="badge badge-blue">Verrouillé</span></td>' : rowActionsHTML('budget', b.id)}
       </tr>`;
-    })
-    .join('');
-  return `<table class="data-table">
-      <thead><tr><th>Poste</th><th>Prévisionnel</th><th>Réalisé</th><th>Écart</th><th>Progression</th><th></th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table>`;
+    });
+  return tableHTML(['Poste', 'Prévisionnel', 'Réalisé', 'Écart', 'Progression', ''], rows);
 }
 
 function renderBudget() {
@@ -1046,13 +1089,13 @@ function renderBudget() {
       <div class="header-actions">
         ${yearSelectHTML()}
         <button class="btn ${valide ? 'btn-ghost' : 'btn-primary'}" id="toggleValidationBtn">${valide ? 'Dévalider le budget' : 'Valider le budget'}</button>
-        ${valide ? `<button class="btn btn-ghost" id="copyBudgetBtn">+ Créer le budget ${year + 1} (copier ${year})</button>` : ''}
-        <button class="btn btn-primary" id="addBudgetBtn" ${valide ? 'disabled title="Dévalide le budget pour le modifier"' : ''}>+ Ajouter un poste</button>
+        ${valide ? `<button class="btn btn-ghost" id="copyBudgetBtn">Créer le budget ${year + 1} (copier ${year})</button>` : ''}
+        <button class="btn btn-primary" id="addBudgetBtn" ${valide ? 'disabled title="Dévalide le budget pour le modifier"' : ''}>Ajouter un poste</button>
       </div>
     </div>
-    ${valide ? '' : `<p class="page-subtitle" style="margin:-8px 0 18px">Une fois le budget réalisé de l'exercice validé, tu pourras créer le budget de l'année suivante à partir de celui-ci.</p>`}
+    ${valide ? '' : `<p class="page-subtitle page-note">Une fois le budget réalisé de l'exercice validé, tu pourras créer le budget de l'année suivante à partir de celui-ci.</p>`}
 
-    <div class="kpi-grid">
+    <div class="kpi-grid kpi-three">
       <div class="kpi-card">
         <div class="kpi-label">Réalisé récupérable</div>
         <div class="kpi-value">${euro(totalRealRecuperable)}</div>
@@ -1106,24 +1149,17 @@ function renderTravaux() {
   const el = document.getElementById('tab-travaux');
   const travaux = state.travaux.slice().sort((a, b) => (b.dateVoteAG || '').localeCompare(a.dateVoteAG || ''));
 
-  const rows = travaux
-    .map(
-      (t) => `<tr>
-        <td>${esc(t.titre)}</td>
-        <td>${statutBadge(t.statut)}</td>
+  const rows = travaux.map(
+    (t) => `<tr class="has-status two-cols">
+        <td class="cell-main">${esc(t.titre)}${sub(t.description)}</td>
         <td>${euro(t.coutVote)}</td>
         <td>${t.coutReel !== '' && t.coutReel !== undefined ? euro(t.coutReel) : '—'}</td>
         <td>${fmtDate(t.dateVoteAG)}</td>
         <td>${esc(t.prestataire || '—')}</td>
-        <td>
-          <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="travaux" data-id="${esc(t.id)}">Modifier</button>
-            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="travaux" data-id="${esc(t.id)}">Suppr.</button>
-          </div>
-        </td>
+        <td class="cell-status">${statutBadge(t.statut)}</td>
+        ${rowActionsHTML('travaux', t.id)}
       </tr>`
-    )
-    .join('');
+  );
 
   el.innerHTML = `
     <div class="page-header">
@@ -1132,17 +1168,14 @@ function renderTravaux() {
         <p class="page-subtitle">${travaux.length} travaux enregistré(s)</p>
       </div>
       <div class="header-actions">
-        <button class="btn btn-primary" id="addTravauxBtn">+ Ajouter des travaux</button>
+        <button class="btn btn-primary" id="addTravauxBtn">Ajouter des travaux</button>
       </div>
     </div>
     <div class="card">
       ${
         travaux.length === 0
           ? `<div class="empty-state">Aucun travaux enregistré. Ajoute les travaux votés en AG pour suivre leur avancement et leur coût.</div>`
-          : `<table class="data-table">
-              <thead><tr><th>Titre</th><th>Statut</th><th>Coût voté</th><th>Coût réel</th><th>Vote AG</th><th>Prestataire</th><th></th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>`
+          : tableHTML(['Titre', 'Coût voté', 'Coût réel', 'Vote en AG', 'Prestataire', 'Statut', ''], rows)
       }
     </div>
   `;
@@ -1156,22 +1189,15 @@ function renderContacts() {
   const el = document.getElementById('tab-contacts');
   const contacts = state.contacts.slice().sort((a, b) => (a.type || '').localeCompare(b.type || ''));
 
-  const rows = contacts
-    .map(
-      (c) => `<tr>
-        <td>${statutBadge(c.type)}</td>
-        <td>${esc(c.nom)}</td>
-        <td>${esc(c.telephone || '—')}</td>
-        <td>${esc(c.email || '—')}</td>
-        <td>
-          <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="contact" data-id="${esc(c.id)}">Modifier</button>
-            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="contact" data-id="${esc(c.id)}">Suppr.</button>
-          </div>
-        </td>
+  const rows = contacts.map(
+    (c) => `<tr class="has-status wide-status">
+        <td class="cell-main">${esc(c.nom)}${sub(c.notes)}</td>
+        <td class="cell-wide">${c.telephone ? `<a class="link" href="tel:${esc(String(c.telephone).replace(/[^+\d]/g, ''))}">${esc(c.telephone)}</a>` : '—'}</td>
+        <td class="cell-wide">${c.email ? `<a class="link" href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '—'}</td>
+        <td class="cell-status">${statutBadge(c.type)}</td>
+        ${rowActionsHTML('contact', c.id)}
       </tr>`
-    )
-    .join('');
+  );
 
   el.innerHTML = `
     <div class="page-header">
@@ -1180,17 +1206,14 @@ function renderContacts() {
         <p class="page-subtitle">Syndic, conseil syndical, prestataires...</p>
       </div>
       <div class="header-actions">
-        <button class="btn btn-primary" id="addContactBtn">+ Ajouter un contact</button>
+        <button class="btn btn-primary" id="addContactBtn">Ajouter un contact</button>
       </div>
     </div>
     <div class="card">
       ${
         contacts.length === 0
           ? `<div class="empty-state">Aucun contact enregistré. Ajoute le syndic, les membres du conseil syndical et tes prestataires habituels.</div>`
-          : `<table class="data-table">
-              <thead><tr><th>Type</th><th>Nom</th><th>Téléphone</th><th>Email</th><th></th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>`
+          : tableHTML(['Nom', 'Téléphone', 'Email', 'Type', ''], rows)
       }
     </div>
   `;
@@ -1201,21 +1224,14 @@ function renderContacts() {
 /* ---------- Paramètres ---------- */
 
 function renderLotsRows() {
-  return state.lots
-    .map(
-      (l) => `<tr>
-        <td>${esc(l.nom)}</td>
+  return state.lots.map(
+    (l) => `<tr>
+        <td class="cell-main">${esc(l.nom)}</td>
         <td>${esc(l.proprietaire || '—')}</td>
         <td>${esc(l.tantiemes || '—')}</td>
-        <td>
-          <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="lot" data-id="${esc(l.id)}">Modifier</button>
-            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="lot" data-id="${esc(l.id)}">Suppr.</button>
-          </div>
-        </td>
+        ${rowActionsHTML('lot', l.id)}
       </tr>`
-    )
-    .join('');
+  );
 }
 
 function renderParametres() {
@@ -1233,15 +1249,12 @@ function renderParametres() {
     <div class="card">
       <div class="card-title">
         Lots &amp; appartements
-        <button class="btn btn-primary btn-sm" id="addLotBtn">+ Ajouter un lot</button>
+        <button class="btn btn-primary btn-sm" id="addLotBtn">Ajouter un lot</button>
       </div>
       ${
         state.lots.length === 0
           ? `<div class="empty-state">Aucun lot enregistré. Ajoute les appartements de l'immeuble pour pouvoir associer un appel de fonds à chacun.</div>`
-          : `<table class="data-table">
-              <thead><tr><th>Lot</th><th>Propriétaire</th><th>Tantièmes</th><th></th></tr></thead>
-              <tbody>${renderLotsRows()}</tbody>
-            </table>`
+          : tableHTML(['Lot', 'Propriétaire', 'Tantièmes', ''], renderLotsRows())
       }
     </div>
 
@@ -1264,7 +1277,7 @@ function renderParametres() {
           <label for="p_totalTantiemes">Total des tantièmes de l'immeuble</label>
           <input class="input" type="number" id="p_totalTantiemes" name="totalTantiemes" value="${esc(im.totalTantiemes || '')}" />
         </div>
-        <div class="field" style="align-self:end">
+        <div class="field">
           <button class="btn btn-primary" type="submit">Enregistrer</button>
         </div>
       </form>
@@ -1272,7 +1285,7 @@ function renderParametres() {
 
     <div class="card">
       <div class="card-title">Sauvegarde des données</div>
-      <p class="page-subtitle" style="margin-bottom:14px">Toutes les données sont stockées uniquement dans ce navigateur (localStorage). Exporte régulièrement une sauvegarde JSON.</p>
+      <p class="page-subtitle page-note">Toutes les données sont stockées uniquement dans ce navigateur (localStorage). Exporte régulièrement une sauvegarde JSON.</p>
       <div class="header-actions">
         <button class="btn btn-ghost" id="exportBtn">Exporter (JSON)</button>
         <button class="btn btn-ghost" id="importBtn">Importer un fichier JSON</button>
@@ -1352,6 +1365,10 @@ document.querySelector('.content').addEventListener('click', (e) => {
   const { action, type, id } = actionBtn.dataset;
   if (action === 'edit') openEntityModal(type, id);
   if (action === 'delete') deleteEntity(type, id);
+  if (action === 'show-more') {
+    actionBtn.parentElement.querySelectorAll('tr[hidden]').forEach((tr) => tr.removeAttribute('hidden'));
+    actionBtn.remove();
+  }
 });
 
 document.querySelector('.content').addEventListener('change', (e) => {
@@ -1380,7 +1397,7 @@ function printLotReport(lotId, year) {
 
   const appels = state.appelsFonds
     .filter((a) => Number(a.exercice) === year && a.lotId === lotId)
-    .sort((a, b) => (a.periode || '').localeCompare(b.periode || ''));
+    .sort(comparePeriodes);
   const totalDu = appels.reduce((s, a) => s + (Number(a.montantDu) || 0), 0);
   const totalPaye = appels.reduce((s, a) => s + (Number(a.montantPaye) || 0), 0);
   const reste = totalDu - totalPaye;
@@ -1428,7 +1445,7 @@ function printLotReport(lotId, year) {
       <table>
         <tr><td>Propriétaire</td><td>${esc(lot.proprietaire || '—')}</td></tr>
         <tr><td>Tantièmes</td><td>${lot.tantiemes ? esc(lot.tantiemes) + (totalTantiemesAll ? ' / ' + totalTantiemesAll : '') : 'non renseignés'}</td></tr>
-        <tr><td>Quote-part</td><td>${quotePart !== null ? quotePart.toFixed(2) + ' %' : 'non renseignée'}</td></tr>
+        <tr><td>Quote-part</td><td>${quotePart !== null ? quotePart.toFixed(2).replace('.', ',') + ' %' : 'non renseignée'}</td></tr>
       </table>
 
       <h3>Appels de fonds ${year}</h3>
