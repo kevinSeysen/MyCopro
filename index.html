@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MyCopro — Gestion de copropriété</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">MC</div>
+        <div>
+          <div class="brand-title">MyCopro</div>
+          <div class="brand-subtitle" id="immeubleNomSidebar">Ma copropriété</div>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <button class="nav-item active" data-tab="dashboard">
+          <span class="nav-icon">◆</span> Dashboard
+        </button>
+        <button class="nav-item" data-tab="charges">
+          <span class="nav-icon">€</span> Appels de fonds
+        </button>
+        <button class="nav-item" data-tab="budget">
+          <span class="nav-icon">▤</span> Budget / Réalisé
+        </button>
+        <button class="nav-item" data-tab="travaux">
+          <span class="nav-icon">✦</span> Travaux
+        </button>
+        <button class="nav-item" data-tab="contacts">
+          <span class="nav-icon">☎</span> Contacts
+        </button>
+        <button class="nav-item" data-tab="parametres">
+          <span class="nav-icon">⚙</span> Paramètres
+        </button>
+      </nav>
+      <div class="sidebar-footer">Données stockées localement dans ce navigateur.</div>
+    </aside>
+
+    <main class="content">
+      <section class="tab-panel active" id="tab-dashboard"></section>
+      <section class="tab-panel" id="tab-charges"></section>
+      <section class="tab-panel" id="tab-budget"></section>
+      <section class="tab-panel" id="tab-travaux"></section>
+      <section class="tab-panel" id="tab-contacts"></section>
+      <section class="tab-panel" id="tab-parametres"></section>
+    </main>
+  </div>
+
+  <div class="modal-overlay" id="modalOverlay">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modalTitle">Titre</h3>
+        <button class="icon-btn" id="modalClose">✕</button>
+      </div>
+      <form id="modalForm" class="modal-form"></form>
+    </div>
+  </div>
+
+  <div id="printArea"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
