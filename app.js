@@ -52,6 +52,16 @@ function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+// Neutralise les caractères spéciaux (", <, &...) des textes saisis avant de les insérer dans le HTML.
+function esc(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function euro(n) {
   const v = Number(n) || 0;
   return v.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 2 });
@@ -66,6 +76,16 @@ function fmtDate(d) {
 
 function todayISO() {
   return new Date().toISOString().slice(0, 10);
+}
+
+// Ajoute des mois à une date ISO, en restant dans le mois visé (31/01 + 1 mois = 28 ou 29/02).
+function addMonthsISO(iso, months) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const total = y * 12 + (m - 1) + months;
+  const year = Math.floor(total / 12);
+  const month = total % 12;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return `${year}-${String(month + 1).padStart(2, '0')}-${String(Math.min(d, lastDay)).padStart(2, '0')}`;
 }
 
 function currentYear() {
@@ -86,6 +106,22 @@ function appelStatut(a) {
   if (du > 0 && paye >= du) return 'payé';
   if (a.dateEcheance && a.dateEcheance < todayISO()) return 'en retard';
   return 'à venir';
+}
+
+// Les anciennes versions perdaient le marqueur autoCalc à la modification d'un appel :
+// on reconnaît donc aussi les appels générés à leur libellé.
+function isProvisionAuto(a, year) {
+  if (Number(a.exercice) !== year || a.periode === 'Régularisation') return false;
+  return !!a.autoCalc || /^Provision budget .* \(calcul auto\)$/.test(a.libelle || '');
+}
+
+function isRegulAuto(a, year) {
+  if (Number(a.exercice) !== year + 1 || a.periode !== 'Régularisation') return false;
+  return (a.autoCalc && a.autoCalcSourceYear === year) || a.libelle === `Régularisation provisions ${year}`;
+}
+
+function hasPaiement(a) {
+  return Number(a.montantPaye) > 0 || !!a.datePaiement;
 }
 
 function lotName(lotId) {
@@ -114,7 +150,7 @@ function statutBadge(statut) {
     'Non validé': 'badge-amber',
   };
   const cls = map[statut] || 'badge-blue';
-  return `<span class="badge ${cls}">${statut}</span>`;
+  return `<span class="badge ${cls}">${esc(statut)}</span>`;
 }
 
 /* ---------- Schémas des entités (formulaires génériques) ---------- */
@@ -226,15 +262,15 @@ function renderField(field, record) {
   let control = '';
   if (field.type === 'select') {
     const opts = resolveOptions(field)
-      .map((o) => `<option value="${o.value}" ${String(o.value) === String(value) ? 'selected' : ''}>${o.label}</option>`)
+      .map((o) => `<option value="${esc(o.value)}" ${String(o.value) === String(value) ? 'selected' : ''}>${esc(o.label)}</option>`)
       .join('');
     control = `<select class="input" id="${id}" name="${field.key}" ${req}>${opts}</select>`;
   } else if (field.type === 'textarea') {
-    control = `<textarea class="input" id="${id}" name="${field.key}" ${req}>${value}</textarea>`;
+    control = `<textarea class="input" id="${id}" name="${field.key}" ${req}>${esc(value)}</textarea>`;
   } else {
     const step = field.step ? `step="${field.step}"` : '';
     const placeholder = field.placeholder ? `placeholder="${field.placeholder}"` : '';
-    control = `<input class="input" type="${field.type}" id="${id}" name="${field.key}" value="${value}" ${step} ${placeholder} ${req} />`;
+    control = `<input class="input" type="${field.type}" id="${id}" name="${field.key}" value="${esc(value)}" ${step} ${placeholder} ${req} />`;
   }
   return `<div class="field"><label for="${id}">${field.label}</label>${control}</div>`;
 }
@@ -306,6 +342,10 @@ function openAutoCalcModal(year) {
       <input class="input" type="number" id="f_nbAppels" name="nbAppels" value="4" min="1" max="12" required />
     </div>
     <div class="field">
+      <label for="f_premiereEcheance">Date de la première échéance</label>
+      <input class="input" type="date" id="f_premiereEcheance" name="premiereEcheance" value="${year}-01-01" required />
+    </div>
+    <div class="field">
       <label for="f_regul">Reporter l'écart d'arrondi en régularisation sur ${year + 1} ?</label>
       <select class="input" id="f_regul" name="regul">
         <option value="Oui" selected>Oui</option>
@@ -316,7 +356,7 @@ function openAutoCalcModal(year) {
       realiseComplet
         ? `Le réalisé ${basisYear} est renseigné pour tous les postes : tu peux baser le calcul sur le réalisé (dépenses effectives) plutôt que sur le prévisionnel voté.`
         : `Le réalisé ${basisYear} n'est pas renseigné pour tous les postes budgétaires : seule la base « Prévisionnel » est disponible pour l'instant.`
-    } Le montant est proraté aux tantièmes de chaque lot, puis arrondi automatiquement au multiple de 50 ou 100 le plus adapté ; le dernier appel absorbe le plus gros de l'arrondi et l'écart restant est reporté en régularisation sur ${year + 1}. Si des appels générés par ce calcul existent déjà pour ${year} (ou la régularisation pour ${year + 1}), leur montant est simplement mis à jour — les montants déjà payés sont conservés.</p>
+    } Le montant est proraté aux tantièmes de chaque lot, puis arrondi automatiquement au multiple de 50 ou 100 le plus adapté ; le dernier appel absorbe le plus gros de l'arrondi et l'écart restant est reporté en régularisation sur ${year + 1}. Si des appels générés par ce calcul existent déjà pour ${year} (ou la régularisation pour ${year + 1}), leur montant est simplement mis à jour — les montants déjà payés et les dates d'échéance déjà renseignées sont conservés. Les échéances suivantes sont réparties régulièrement sur 12 mois ; la régularisation est datée un an après la première échéance.</p>
     <div class="modal-actions">
       <button type="button" class="btn btn-ghost" id="modalCancel">Annuler</button>
       <button type="submit" class="btn btn-primary">Générer les appels</button>
@@ -336,6 +376,7 @@ modalForm.addEventListener('submit', (e) => {
     const fd = new FormData(modalForm);
     const nbAppels = Math.max(1, Math.round(Number(fd.get('nbAppels')) || 1));
     const regul = fd.get('regul') === 'Oui';
+    const premiereEcheance = fd.get('premiereEcheance') || `${year}-01-01`;
     const baseChoice = fd.get('base') === 'realise' ? 'realise' : 'previsionnel';
 
     const postesBasis = state.budgetPostes.filter((b) => Number(b.exercice) === basisYear);
@@ -366,6 +407,27 @@ modalForm.addEventListener('submit', (e) => {
     let createdCount = 0;
     let updatedCount = 0;
 
+    // Appels d'un calcul précédent dont la période n'existe plus (ex : passage de 4 à 2 appels).
+    const lotIds = new Set(lotsAvecTantiemes.map((l) => l.id));
+    const perimes = state.appelsFonds.filter((a) => lotIds.has(a.lotId) && isProvisionAuto(a, year) && !periodeLabels.includes(a.periode));
+    const perimesPayes = perimes.filter(hasPaiement);
+    if (perimesPayes.length > 0) {
+      alert(
+        `Impossible de changer le nombre d'appels pour ${year} : ${perimesPayes.length} appel(s) de l'ancien découpage ont déjà un paiement enregistré (${[...new Set(perimesPayes.map((a) => a.periode))].join(', ')}). Garde le même nombre d'appels, ou modifie d'abord ces appels. Rien n'a été changé.`
+      );
+      return;
+    }
+    const aRetirer = new Set(perimes);
+
+    // Retrouve l'appel à mettre à jour ; les doublons sans paiement sont retirés, ceux avec paiement jamais.
+    const reprendre = (candidats) => {
+      const garde = candidats.find(hasPaiement) || candidats[0];
+      candidats.forEach((a) => {
+        if (a !== garde && !hasPaiement(a)) aRetirer.add(a);
+      });
+      return garde;
+    };
+
     lotsAvecTantiemes.forEach((lot) => {
       const quotePart = Number(lot.tantiemes) / totalTantiemesAll;
       const montantAnnuel = totalBudgetBasis * quotePart;
@@ -379,12 +441,13 @@ modalForm.addEventListener('submit', (e) => {
         const montant = isLast ? Math.max(0, floorNearest(montantAnnuel - cumul, arrondi)) : base;
         cumul += montant;
         const libelle = `Provision budget ${baseChoice === 'realise' ? 'réalisé' : 'prévisionnel'} ${basisYear} (calcul auto)`;
-        const existing = state.appelsFonds.find(
-          (a) => a.autoCalc && Number(a.exercice) === year && a.lotId === lot.id && a.periode === label
-        );
+        const dateEcheance = addMonthsISO(premiereEcheance, Math.floor((idx * 12) / periodeLabels.length));
+        const existing = reprendre(state.appelsFonds.filter((a) => a.lotId === lot.id && a.periode === label && isProvisionAuto(a, year)));
         if (existing) {
           existing.montantDu = montant;
           existing.libelle = libelle;
+          existing.autoCalc = true;
+          if (!existing.dateEcheance) existing.dateEcheance = dateEcheance;
           updatedCount++;
         } else {
           state.appelsFonds.push({
@@ -395,7 +458,7 @@ modalForm.addEventListener('submit', (e) => {
             libelle,
             montantDu: montant,
             montantPaye: 0,
-            dateEcheance: '',
+            dateEcheance,
             datePaiement: '',
             autoCalc: true,
           });
@@ -403,43 +466,48 @@ modalForm.addEventListener('submit', (e) => {
         }
       });
 
-      if (regul) {
-        const ecart = Math.round((montantAnnuel - cumul) * 100) / 100;
-        if (ecart >= 0.01) {
-          const libelleRegul = `Régularisation provisions ${year}`;
-          const existingRegul = state.appelsFonds.find(
-            (a) => a.autoCalc && a.autoCalcSourceYear === year && Number(a.exercice) === year + 1 && a.lotId === lot.id && a.periode === 'Régularisation'
-          );
-          if (existingRegul) {
-            existingRegul.montantDu = ecart;
-            existingRegul.libelle = libelleRegul;
-            updatedCount++;
-          } else {
-            state.appelsFonds.push({
-              id: uid(),
-              exercice: year + 1,
-              periode: 'Régularisation',
-              lotId: lot.id,
-              libelle: libelleRegul,
-              montantDu: ecart,
-              montantPaye: 0,
-              dateEcheance: '',
-              datePaiement: '',
-              autoCalc: true,
-              autoCalcSourceYear: year,
-            });
-            createdCount++;
-          }
+      const ecart = Math.round((montantAnnuel - cumul) * 100) / 100;
+      const regulsExistantes = state.appelsFonds.filter((a) => a.lotId === lot.id && isRegulAuto(a, year));
+      if (regul && ecart >= 0.01) {
+        const libelleRegul = `Régularisation provisions ${year}`;
+        const dateRegul = addMonthsISO(premiereEcheance, 12);
+        const existingRegul = reprendre(regulsExistantes);
+        if (existingRegul) {
+          existingRegul.montantDu = ecart;
+          existingRegul.libelle = libelleRegul;
+          existingRegul.autoCalc = true;
+          existingRegul.autoCalcSourceYear = year;
+          if (!existingRegul.dateEcheance) existingRegul.dateEcheance = dateRegul;
+          updatedCount++;
+        } else {
+          state.appelsFonds.push({
+            id: uid(),
+            exercice: year + 1,
+            periode: 'Régularisation',
+            lotId: lot.id,
+            libelle: libelleRegul,
+            montantDu: ecart,
+            montantPaye: 0,
+            dateEcheance: dateRegul,
+            datePaiement: '',
+            autoCalc: true,
+            autoCalcSourceYear: year,
+          });
+          createdCount++;
         }
+      } else {
+        // Plus de régularisation à reporter : on retire celle d'un calcul précédent si elle n'est pas payée.
+        regulsExistantes.filter((a) => !hasPaiement(a)).forEach((a) => aRetirer.add(a));
       }
     });
+    state.appelsFonds = state.appelsFonds.filter((a) => !aRetirer.has(a));
 
     const lotsSansTantiemes = state.lots.length - lotsAvecTantiemes.length;
     saveData();
     closeModal();
     renderAll();
     alert(
-      `Calcul automatique pour ${year} (base : ${baseChoice === 'realise' ? 'réalisé' : 'prévisionnel'} ${basisYear}) : ${createdCount} appel(s) créé(s), ${updatedCount} appel(s) mis à jour` +
+      `Calcul automatique pour ${year} (base : ${baseChoice === 'realise' ? 'réalisé' : 'prévisionnel'} ${basisYear}) : ${createdCount} appel(s) créé(s), ${updatedCount} appel(s) mis à jour${aRetirer.size ? `, ${aRetirer.size} ancien(s) appel(s) non payé(s) retiré(s)` : ''}` +
         `${regul ? ` (régularisation reportée sur ${year + 1})` : ''}.` +
         (lotsSansTantiemes > 0 ? ` (${lotsSansTantiemes} lot(s) sans tantièmes renseignés ont été ignorés.)` : '')
     );
@@ -489,7 +557,8 @@ modalForm.addEventListener('submit', (e) => {
 
   if (id) {
     const idx = schema.collection().findIndex((r) => r.id === id);
-    schema.collection()[idx] = Object.assign({ id }, record);
+    // On part de l'existant pour garder les champs absents du formulaire (ex : autoCalc).
+    schema.collection()[idx] = Object.assign({}, schema.collection()[idx], record);
   } else {
     record.id = uid();
     schema.collection().push(record);
@@ -501,10 +570,30 @@ modalForm.addEventListener('submit', (e) => {
 
 function deleteEntity(entityType, id) {
   const schema = SCHEMAS[entityType];
+  if (entityType === 'lot') {
+    deleteLot(id);
+    return;
+  }
   if (!confirm('Supprimer cet élément ?')) return;
   const arr = schema.collection();
   const idx = arr.findIndex((r) => r.id === id);
   if (idx > -1) arr.splice(idx, 1);
+  saveData();
+  renderAll();
+}
+
+function deleteLot(id) {
+  const lot = state.lots.find((l) => l.id === id);
+  if (!lot) return;
+  const appels = state.appelsFonds.filter((a) => a.lotId === id);
+  const totalPaye = appels.reduce((s, a) => s + (Number(a.montantPaye) || 0), 0);
+  const message =
+    appels.length === 0
+      ? `Supprimer le lot « ${lot.nom} » ?`
+      : `Supprimer le lot « ${lot.nom} » supprimera aussi définitivement ses ${appels.length} appel(s) de fonds, tous exercices confondus, dont ${euro(totalPaye)} de paiements enregistrés. Cette action est irréversible : exporte d'abord une sauvegarde si tu veux garder l'historique. Continuer ?`;
+  if (!confirm(message)) return;
+  state.lots = state.lots.filter((l) => l.id !== id);
+  state.appelsFonds = state.appelsFonds.filter((a) => a.lotId !== id);
   saveData();
   renderAll();
 }
@@ -530,7 +619,7 @@ function totalTantiemesCount() {
 
 function dashboardLotSelectHTML() {
   const selected = state.dashboardLotId || (state.lots[0] && state.lots[0].id) || '';
-  const opts = state.lots.map((l) => `<option value="${l.id}" ${l.id === selected ? 'selected' : ''}>${l.nom}</option>`).join('');
+  const opts = state.lots.map((l) => `<option value="${esc(l.id)}" ${l.id === selected ? 'selected' : ''}>${esc(l.nom)}</option>`).join('');
   return `<select class="year-select" id="dashboardLotSelect">${opts}</select>`;
 }
 
@@ -543,7 +632,7 @@ function renderDashboard() {
     <div class="page-header">
       <div>
         <h1 class="page-title">Dashboard</h1>
-        <p class="page-subtitle">${state.immeuble.nom || 'Ma copropriété'} — exercice ${year}</p>
+        <p class="page-subtitle">${esc(state.immeuble.nom || 'Ma copropriété')} — exercice ${year}</p>
       </div>
       <div class="header-actions">
         <div class="view-toggle">
@@ -622,7 +711,7 @@ function renderDashboardGlobal(container, year) {
       <div class="kpi-card">
         <div class="kpi-label">Lots suivis</div>
         <div class="kpi-value" style="font-size:16px">${state.lots.length}</div>
-        <div class="kpi-sub">${state.immeuble.nbLots ? 'sur ' + state.immeuble.nbLots + ' lot(s) dans l’immeuble' : 'Nombre total de lots non renseigné'}</div>
+        <div class="kpi-sub">${state.immeuble.nbLots ? 'sur ' + esc(state.immeuble.nbLots) + ' lot(s) dans l’immeuble' : 'Nombre total de lots non renseigné'}</div>
       </div>
     </div>
 
@@ -656,8 +745,8 @@ function renderLotsSummaryTable(year) {
       const enRetard = appelsLot.some((a) => appelStatut(a) === 'en retard');
       const statut = enRetard ? 'en retard' : reste <= 0 && du > 0 ? 'payé' : 'à venir';
       return `<tr>
-        <td>${l.nom}</td>
-        <td>${l.proprietaire || '—'}</td>
+        <td>${esc(l.nom)}</td>
+        <td>${esc(l.proprietaire || '—')}</td>
         <td>${euro(du)}</td>
         <td>${euro(paye)}</td>
         <td class="${reste > 0 ? 'neg' : ''}">${euro(reste)}</td>
@@ -707,7 +796,7 @@ function renderDashboardLot(container, year, lotId) {
       <div class="kpi-card">
         <div class="kpi-label">Quote-part</div>
         <div class="kpi-value" style="font-size:16px">${quotePart !== null ? quotePart.toFixed(2) + ' %' : 'non renseignée'}</div>
-        <div class="kpi-sub">${lot.tantiemes ? lot.tantiemes + ' tantièmes' : 'Tantièmes non renseignés'}${totalTantiemesAll ? ' / ' + totalTantiemesAll : ''}</div>
+        <div class="kpi-sub">${lot.tantiemes ? esc(lot.tantiemes) + ' tantièmes' : 'Tantièmes non renseignés'}${totalTantiemesAll ? ' / ' + totalTantiemesAll : ''}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label">Quote-part budget (estimée)</div>
@@ -723,7 +812,7 @@ function renderDashboardLot(container, year, lotId) {
 
     <div class="card">
       <div class="card-title">
-        ${lot.nom} — appels de fonds ${year}
+        ${esc(lot.nom)} — appels de fonds ${year}
         <div class="row-actions">
           <button class="btn btn-ghost btn-sm" id="printLotBtn">🖨 Générer le PDF</button>
           <button class="btn btn-primary btn-sm" id="addAppelForLotBtn">+ Ajouter un appel pour ce lot</button>
@@ -744,16 +833,16 @@ function renderLotAppelsTable(appels) {
     .sort((a, b) => (a.periode || '').localeCompare(b.periode || ''))
     .map(
       (a) => `<tr>
-        <td>${a.periode || '—'}</td>
-        <td>${a.libelle || '—'}</td>
+        <td>${esc(a.periode || '—')}</td>
+        <td>${esc(a.libelle || '—')}</td>
         <td>${euro(a.montantDu)}</td>
         <td>${euro(a.montantPaye)}</td>
         <td>${fmtDate(a.dateEcheance)}</td>
         <td>${statutBadge(appelStatut(a))}</td>
         <td>
           <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="appel" data-id="${a.id}">Modifier</button>
-            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="appel" data-id="${a.id}">Suppr.</button>
+            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="appel" data-id="${esc(a.id)}">Modifier</button>
+            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="appel" data-id="${esc(a.id)}">Suppr.</button>
           </div>
         </td>
       </tr>`
@@ -769,8 +858,8 @@ function renderMiniAppelsList(appels) {
     .sort((a, b) => (a.dateEcheance || '').localeCompare(b.dateEcheance || ''))
     .map(
       (a) => `<tr>
-        <td>${a.periode || '—'} — ${a.libelle || 'Appel de fonds'}</td>
-        <td>${lotName(a.lotId)}</td>
+        <td>${esc(a.periode || '—')} — ${esc(a.libelle || 'Appel de fonds')}</td>
+        <td>${esc(lotName(a.lotId))}</td>
         <td>${fmtDate(a.dateEcheance)}</td>
         <td>${euro((Number(a.montantDu) || 0) - (Number(a.montantPaye) || 0))} restant</td>
         <td>${statutBadge(appelStatut(a))}</td>
@@ -785,10 +874,10 @@ function renderMiniTravauxList(travaux) {
   const rows = travaux
     .map(
       (t) => `<tr>
-        <td>${t.titre}</td>
+        <td>${esc(t.titre)}</td>
         <td>${statutBadge(t.statut)}</td>
         <td>${euro(t.coutVote)}</td>
-        <td>${t.prestataire || '—'}</td>
+        <td>${esc(t.prestataire || '—')}</td>
       </tr>`
     )
     .join('');
@@ -807,12 +896,12 @@ function lotFilterHTML() {
   const opts =
     `<option value="">Tous les lots</option>` +
     state.lots
-      .map((l) => `<option value="${l.id}" ${l.id === state.selectedLotFilter ? 'selected' : ''}>${l.nom}</option>`)
+      .map((l) => `<option value="${esc(l.id)}" ${l.id === state.selectedLotFilter ? 'selected' : ''}>${esc(l.nom)}</option>`)
       .join('');
   return `<select class="year-select" id="lotFilterSelect">${opts}</select>`;
 }
 
-function chargesLotCardHTML(title, subtitle, appelsGroupe, lotIdPreset, year) {
+function chargesLotCardHTML(title, subtitle, appelsGroupe, lotIdPreset, year, canAdd = true) {
   const totalDu = appelsGroupe.reduce((s, a) => s + (Number(a.montantDu) || 0), 0);
   const totalPaye = appelsGroupe.reduce((s, a) => s + (Number(a.montantPaye) || 0), 0);
   const reste = totalDu - totalPaye;
@@ -820,13 +909,13 @@ function chargesLotCardHTML(title, subtitle, appelsGroupe, lotIdPreset, year) {
   return `
     <div class="card">
       <div class="card-title">
-        <div>${title}${enRetard ? ` ${statutBadge('en retard')}` : ''}</div>
+        <div>${esc(title)}${enRetard ? ` ${statutBadge('en retard')}` : ''}</div>
         <div class="row-actions">
-          ${lotIdPreset ? `<button class="btn btn-ghost btn-sm" data-action="print-lot" data-lot-id="${lotIdPreset}">🖨 PDF</button>` : ''}
-          <button class="btn btn-ghost btn-sm" data-action="add-appel-for-lot" data-lot-id="${lotIdPreset}">+ Ajouter</button>
+          ${lotIdPreset ? `<button class="btn btn-ghost btn-sm" data-action="print-lot" data-lot-id="${esc(lotIdPreset)}">🖨 PDF</button>` : ''}
+          ${canAdd ? `<button class="btn btn-ghost btn-sm" data-action="add-appel-for-lot" data-lot-id="${esc(lotIdPreset)}">+ Ajouter</button>` : ''}
         </div>
       </div>
-      <p class="page-subtitle" style="margin:-6px 0 12px">${subtitle} — dû ${euro(totalDu)}, payé ${euro(totalPaye)}, reste ${euro(reste)}</p>
+      <p class="page-subtitle" style="margin:-6px 0 12px">${esc(subtitle)} — dû ${euro(totalDu)}, payé ${euro(totalPaye)}, reste ${euro(reste)}</p>
       ${renderLotAppelsTable(appelsGroupe)}
     </div>
   `;
@@ -843,6 +932,8 @@ function renderCharges() {
 
   const lotsAffiches = state.selectedLotFilter ? state.lots.filter((l) => l.id === state.selectedLotFilter) : state.lots;
   const chargeGenerale = appelsFiltres.filter((a) => !a.lotId);
+  // Appels laissés par des lots supprimés avec une ancienne version : comptés dans le total, donc affichés.
+  const orphelins = appelsFiltres.filter((a) => a.lotId && !state.lots.some((l) => l.id === a.lotId));
 
   const cards =
     lotsAffiches
@@ -850,13 +941,14 @@ function renderCharges() {
         const appelsLot = appelsFiltres.filter((a) => a.lotId === lot.id);
         return chargesLotCardHTML(lot.nom, lot.proprietaire || 'Propriétaire non renseigné', appelsLot, lot.id, year);
       })
-      .join('') + (chargeGenerale.length > 0 ? chargesLotCardHTML('Charges générales', 'Non affectées à un lot précis', chargeGenerale, '', year) : '');
+      .join('') + (chargeGenerale.length > 0 ? chargesLotCardHTML('Charges générales', 'Non affectées à un lot précis', chargeGenerale, '', year) : '') +
+    (orphelins.length > 0 ? chargesLotCardHTML('Lots supprimés', 'Appels rattachés à un lot qui n’existe plus', orphelins, '', year, false) : '');
 
   el.innerHTML = `
     <div class="page-header">
       <div>
         <h1 class="page-title">Appels de fonds</h1>
-        <p class="page-subtitle">Total dû ${euro(totalDu)} — total payé ${euro(totalPaye)} pour ${year}${state.selectedLotFilter ? ` — lot : ${lotName(state.selectedLotFilter)}` : ''}</p>
+        <p class="page-subtitle">Total dû ${euro(totalDu)} — total payé ${euro(totalPaye)} pour ${year}${state.selectedLotFilter ? ` — lot : ${esc(lotName(state.selectedLotFilter))}` : ''}</p>
       </div>
       <div class="header-actions">
         ${yearSelectHTML()}
@@ -867,7 +959,7 @@ function renderCharges() {
       </div>
     </div>
     ${
-      lotsAffiches.length === 0 && chargeGenerale.length === 0
+      lotsAffiches.length === 0 && chargeGenerale.length === 0 && orphelins.length === 0
         ? `<div class="card"><div class="empty-state">Aucun lot enregistré et aucune charge générale pour ${year}. Ajoute des lots dans Paramètres, un appel manuellement, ou utilise le calcul automatique pour les générer à partir du budget ${year - 1} et des tantièmes.</div></div>`
         : cards
     }
@@ -902,7 +994,7 @@ function budgetTableHTML(postes, emptyLabel, locked) {
       const over = real > prev;
       const ecart = prev - real;
       return `<tr>
-        <td>${b.poste}</td>
+        <td>${esc(b.poste)}</td>
         <td>${euro(prev)}</td>
         <td>${euro(real)}</td>
         <td class="${ecart < 0 ? 'neg' : ''}">${euro(ecart)}</td>
@@ -914,8 +1006,8 @@ function budgetTableHTML(postes, emptyLabel, locked) {
             locked
               ? '<span class="badge badge-blue">Verrouillé</span>'
               : `<div class="row-actions">
-                  <button class="btn btn-ghost btn-sm" data-action="edit" data-type="budget" data-id="${b.id}">Modifier</button>
-                  <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="budget" data-id="${b.id}">Suppr.</button>
+                  <button class="btn btn-ghost btn-sm" data-action="edit" data-type="budget" data-id="${esc(b.id)}">Modifier</button>
+                  <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="budget" data-id="${esc(b.id)}">Suppr.</button>
                 </div>`
           }
         </td>
@@ -1017,16 +1109,16 @@ function renderTravaux() {
   const rows = travaux
     .map(
       (t) => `<tr>
-        <td>${t.titre}</td>
+        <td>${esc(t.titre)}</td>
         <td>${statutBadge(t.statut)}</td>
         <td>${euro(t.coutVote)}</td>
         <td>${t.coutReel !== '' && t.coutReel !== undefined ? euro(t.coutReel) : '—'}</td>
         <td>${fmtDate(t.dateVoteAG)}</td>
-        <td>${t.prestataire || '—'}</td>
+        <td>${esc(t.prestataire || '—')}</td>
         <td>
           <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="travaux" data-id="${t.id}">Modifier</button>
-            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="travaux" data-id="${t.id}">Suppr.</button>
+            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="travaux" data-id="${esc(t.id)}">Modifier</button>
+            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="travaux" data-id="${esc(t.id)}">Suppr.</button>
           </div>
         </td>
       </tr>`
@@ -1068,13 +1160,13 @@ function renderContacts() {
     .map(
       (c) => `<tr>
         <td>${statutBadge(c.type)}</td>
-        <td>${c.nom}</td>
-        <td>${c.telephone || '—'}</td>
-        <td>${c.email || '—'}</td>
+        <td>${esc(c.nom)}</td>
+        <td>${esc(c.telephone || '—')}</td>
+        <td>${esc(c.email || '—')}</td>
         <td>
           <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="contact" data-id="${c.id}">Modifier</button>
-            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="contact" data-id="${c.id}">Suppr.</button>
+            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="contact" data-id="${esc(c.id)}">Modifier</button>
+            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="contact" data-id="${esc(c.id)}">Suppr.</button>
           </div>
         </td>
       </tr>`
@@ -1112,13 +1204,13 @@ function renderLotsRows() {
   return state.lots
     .map(
       (l) => `<tr>
-        <td>${l.nom}</td>
-        <td>${l.proprietaire || '—'}</td>
-        <td>${l.tantiemes || '—'}</td>
+        <td>${esc(l.nom)}</td>
+        <td>${esc(l.proprietaire || '—')}</td>
+        <td>${esc(l.tantiemes || '—')}</td>
         <td>
           <div class="row-actions">
-            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="lot" data-id="${l.id}">Modifier</button>
-            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="lot" data-id="${l.id}">Suppr.</button>
+            <button class="btn btn-ghost btn-sm" data-action="edit" data-type="lot" data-id="${esc(l.id)}">Modifier</button>
+            <button class="btn btn-danger-ghost btn-sm" data-action="delete" data-type="lot" data-id="${esc(l.id)}">Suppr.</button>
           </div>
         </td>
       </tr>`
@@ -1158,19 +1250,19 @@ function renderParametres() {
       <form id="immeubleForm" class="settings-grid">
         <div class="field">
           <label for="p_nom">Nom de la copropriété</label>
-          <input class="input" id="p_nom" name="nom" value="${im.nom || ''}" />
+          <input class="input" id="p_nom" name="nom" value="${esc(im.nom || '')}" />
         </div>
         <div class="field">
           <label for="p_adresse">Adresse</label>
-          <input class="input" id="p_adresse" name="adresse" value="${im.adresse || ''}" />
+          <input class="input" id="p_adresse" name="adresse" value="${esc(im.adresse || '')}" />
         </div>
         <div class="field">
           <label for="p_nbLots">Nombre de lots dans l'immeuble</label>
-          <input class="input" type="number" id="p_nbLots" name="nbLots" value="${im.nbLots || ''}" />
+          <input class="input" type="number" id="p_nbLots" name="nbLots" value="${esc(im.nbLots || '')}" />
         </div>
         <div class="field">
           <label for="p_totalTantiemes">Total des tantièmes de l'immeuble</label>
-          <input class="input" type="number" id="p_totalTantiemes" name="totalTantiemes" value="${im.totalTantiemes || ''}" />
+          <input class="input" type="number" id="p_totalTantiemes" name="totalTantiemes" value="${esc(im.totalTantiemes || '')}" />
         </div>
         <div class="field" style="align-self:end">
           <button class="btn btn-primary" type="submit">Enregistrer</button>
@@ -1241,6 +1333,10 @@ function renderParametres() {
 /* ---------- Rendu global & délégation d'événements ---------- */
 
 function renderAll() {
+  // Un filtre peut viser un lot supprimé entre-temps : on revient alors à l'affichage par défaut.
+  const lotExiste = (id) => state.lots.some((l) => l.id === id);
+  if (state.selectedLotFilter && !lotExiste(state.selectedLotFilter)) state.selectedLotFilter = '';
+  if (state.dashboardLotId && !lotExiste(state.dashboardLotId)) state.dashboardLotId = '';
   document.getElementById('immeubleNomSidebar').textContent = state.immeuble.nom || 'Ma copropriété';
   renderDashboard();
   renderCharges();
@@ -1301,8 +1397,8 @@ function printLotReport(lotId, year) {
   const rowsAppels = appels
     .map(
       (a) => `<tr>
-        <td>${a.periode || '—'}</td>
-        <td>${a.libelle || '—'}</td>
+        <td>${esc(a.periode || '—')}</td>
+        <td>${esc(a.libelle || '—')}</td>
         <td>${euro(a.montantDu)}</td>
         <td>${euro(a.montantPaye)}</td>
         <td>${fmtDate(a.dateEcheance)}</td>
@@ -1314,24 +1410,24 @@ function printLotReport(lotId, year) {
   const rowsTravaux = travauxConcernes
     .map(
       (t) => `<tr>
-        <td>${t.titre}</td>
-        <td>${t.statut}</td>
+        <td>${esc(t.titre)}</td>
+        <td>${esc(t.statut)}</td>
         <td>${euro(t.coutVote)}</td>
-        <td>${t.prestataire || '—'}</td>
+        <td>${esc(t.prestataire || '—')}</td>
       </tr>`
     )
     .join('');
 
   document.getElementById('printArea').innerHTML = `
     <div class="print-doc">
-      <h1>${state.immeuble.nom || 'Copropriété'}</h1>
-      <p>${state.immeuble.adresse || ''}</p>
-      <h2>Relevé de charges — ${lot.nom}</h2>
+      <h1>${esc(state.immeuble.nom || 'Copropriété')}</h1>
+      <p>${esc(state.immeuble.adresse || '')}</p>
+      <h2>Relevé de charges — ${esc(lot.nom)}</h2>
       <p>Exercice ${year} — édité le ${fmtDate(todayISO())}</p>
 
       <table>
-        <tr><td>Propriétaire</td><td>${lot.proprietaire || '—'}</td></tr>
-        <tr><td>Tantièmes</td><td>${lot.tantiemes ? lot.tantiemes + (totalTantiemesAll ? ' / ' + totalTantiemesAll : '') : 'non renseignés'}</td></tr>
+        <tr><td>Propriétaire</td><td>${esc(lot.proprietaire || '—')}</td></tr>
+        <tr><td>Tantièmes</td><td>${lot.tantiemes ? esc(lot.tantiemes) + (totalTantiemesAll ? ' / ' + totalTantiemesAll : '') : 'non renseignés'}</td></tr>
         <tr><td>Quote-part</td><td>${quotePart !== null ? quotePart.toFixed(2) + ' %' : 'non renseignée'}</td></tr>
       </table>
 
